@@ -1,8 +1,10 @@
-const CACHE = 'releves-v1';
+const CACHE = 'releves-v2';
 const FILES = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)));
+  e.waitUntil(caches.open(CACHE).then(c =>
+    Promise.all(FILES.map(f => fetch(new Request(f, {cache: 'reload'})).then(r => c.put(f, r))))
+  ));
   self.skipWaiting();
 });
 
@@ -13,8 +15,14 @@ self.addEventListener('activate', e => {
   self.clients.claim();
 });
 
+// Réseau d'abord (pour recevoir les mises à jour), cache en secours hors ligne
 self.addEventListener('fetch', e => {
+  if (e.request.method !== 'GET') return;
   e.respondWith(
-    caches.match(e.request).then(r => r || fetch(e.request).catch(() => caches.match('./index.html')))
+    fetch(e.request).then(r => {
+      const copy = r.clone();
+      caches.open(CACHE).then(c => c.put(e.request, copy));
+      return r;
+    }).catch(() => caches.match(e.request).then(r => r || caches.match('./index.html')))
   );
 });
