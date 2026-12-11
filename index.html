@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b5ea8">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<title>Relevés Station</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,Arial,sans-serif;background:#eef2f6;color:#1b2430;padding-bottom:72px}
+header{background:#0b5ea8;color:#fff;padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+header h1{font-size:17px;margin:0}
+header input{font-size:16px;padding:6px;border-radius:6px;border:0}
+#summary{position:sticky;top:0;z-index:5}
+.sum{padding:8px 14px;font-size:14px}
+.sum.good{background:#d9f2df;color:#14532d}
+.sum.bad{background:#fde2e2;color:#7f1d1d}
+.sum.idle{background:#e3e8ee}
+.sum details ul{margin:6px 0 0;padding-left:18px}
+main{padding:10px}
+.card{background:#fff;border-radius:12px;padding:12px;margin-bottom:10px;box-shadow:0 1px 3px #0002}
+.card h3{margin:0 0 8px;font-size:15px}
+h2.sec{font-size:16px;margin:16px 4px 6px;color:#0b5ea8}
+.hint{font-size:12px;color:#5b6775;margin:0 4px 8px}
+.seg{display:flex;gap:6px;margin-bottom:8px}
+.seg button{flex:1;padding:10px 4px;font-size:14px;border:2px solid #cbd5e1;background:#fff;border-radius:8px;color:#334155}
+.seg button.on.ok{background:#16a34a;border-color:#16a34a;color:#fff}
+.seg button.on.bad{background:#dc2626;border-color:#dc2626;color:#fff}
+.seg button.on.off{background:#64748b;border-color:#64748b;color:#fff}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.row3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+label.f{display:block;margin-bottom:8px;font-size:12px;color:#475569;position:relative}
+label.f input{width:100%;font-size:16px;padding:9px 34px 9px 9px;border:1px solid #cbd5e1;border-radius:8px;margin-top:2px}
+label.f em{position:absolute;right:8px;bottom:11px;font-style:normal;font-size:12px;color:#64748b}
+label.f.t input{padding-right:9px}
+.line{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
+.line span{font-size:14px}
+.line .seg{margin:0;width:62%}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#fff;border-top:1px solid #cbd5e1;z-index:9}
+nav button{flex:1;padding:12px 2px;font-size:13px;border:0;background:#fff;color:#475569}
+nav button.on{color:#0b5ea8;font-weight:700;border-top:3px solid #0b5ea8}
+.btn{display:block;width:100%;padding:13px;margin-bottom:8px;font-size:15px;border:0;border-radius:10px;background:#0b5ea8;color:#fff}
+.btn.g{background:#16a34a}.btn.s{background:#64748b}.btn.r{background:#dc2626}
+.hist{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.badge{font-size:12px;padding:2px 8px;border-radius:10px;background:#d9f2df;color:#14532d}
+.badge.bad{background:#fde2e2;color:#7f1d1d}
+.hist button{padding:8px 10px;border:0;border-radius:8px;background:#0b5ea8;color:#fff;font-size:13px}
+.hist button.r{background:#dc2626}
+.rpt{background:#fff;padding:10px;font-size:12px}
+.rpt h2{margin:0;font-size:16px}.rpt h3{margin:2px 0 6px;font-size:14px}.rpt h4{margin:12px 0 4px;font-size:13px}
+.rpt table{border-collapse:collapse;width:100%}
+.rpt th,.rpt td{border:1px solid #888;padding:3px 5px;text-align:left}
+.rpt th{background:#dde6f0}
+.rpt .bad{color:#b91c1c;font-weight:700}
+#printArea{display:none}
+@media print{
+ body>*:not(#printArea){display:none!important}
+ #printArea{display:block!important}
+ body{background:#fff;padding:0}
+}
+</style>
+</head>
+<body>
+<header><h1>💧 Relevé journalier</h1><input type="date" id="date"></header>
+<div id="summary"></div>
+<main id="app"></main>
+<nav>
+ <button data-tab="rel">📝 Relevé</button>
+ <button data-tab="rap">📄 Rapport</button>
+ <button data-tab="his">🗂 Historique</button>
+ <button data-tab="set">⚙️ Réglages</button>
+</nav>
+<div id="printArea"></div>
+
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const DEF={site:'Station de captage',operator:'',pMin:2.5,pMax:3.5,iNom:51,iTol:5,cNom:26,cTol:10,cDes:10};
+function ld(k,d){try{const v=JSON.parse(localStorage.getItem(k));return v==null?d:v}catch(e){return d}}
+function sv(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){alert('Impossible d\'enregistrer (stockage bloqué ou plein).')}}
+function today(){return new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10)}
+const fmtD=d=>d.split('-').reverse().join('/');
+const num=v=>(v===''||v==null)?NaN:parseFloat(String(v).replace(',','.'));
+
+let S=Object.assign({},DEF,ld('mp_set',{}));
+let R=ld('mp_rep',{});
+let tab='rel',date=today(),cur;
+
+function blank(d){return{date:d,operator:S.operator,
+ groups:Array.from({length:8},(_,i)=>({n:i+1,etat:'',pression:'',courant:'',note:''})),
+ cond:{l1:'',l2:'',l3:''},
+ vide:[1,2,3].map(n=>({n,etat:'',capteurs:''})),
+ extr:Array.from({length:8},(_,i)=>({n:i+1,etat:''})),
+ rails:'',remarques:''}}
+cur=R[date]||blank(date);
+
+function getP(p){return p.split('.').reduce((o,k)=>o[k],cur)}
+function setP(p,v){const k=p.split('.');const l=k.pop();k.reduce((o,x)=>o[x],cur)[l]=v}
+function persist(){cur.savedAt=Date.now();R[cur.date]=cur;sv('mp_rep',R)}
+
+/* ---------- Alertes ---------- */
+function alerts(r){
+ const a=[];
+ r.groups.forEach(g=>{
+  if(g.etat==='defaut')a.push('Groupe '+g.n+' : défaut'+(g.note?' ('+g.note+')':''));
+  const p=num(g.pression);
+  if(g.etat==='service'&&!isNaN(p)&&(p<S.pMin||p>S.pMax))a.push('Groupe '+g.n+' : pression '+p+' bar hors plage ('+S.pMin+' à '+S.pMax+')');
+  const c=num(g.courant),mx=S.iNom*(1+S.iTol/100);
+  if(!isNaN(c)&&c>mx)a.push('Groupe '+g.n+' : courant '+c+' A supérieur à '+mx.toFixed(1)+' A');
+ });
+ const cs=[r.cond.l1,r.cond.l2,r.cond.l3].map(num);
+ if(cs.every(x=>!isNaN(x))){
+  const avg=(cs[0]+cs[1]+cs[2])/3,mx=S.cNom*(1+S.cTol/100);
+  cs.forEach((x,i)=>{if(x>mx)a.push('Condensateur L'+(i+1)+' : '+x+' A supérieur à '+mx.toFixed(1)+' A')});
+  if(avg>0){const dev=Math.max(...cs.map(x=>Math.abs(x-avg)))/avg*100;
+   if(dev>S.cDes)a.push('Condensateur : déséquilibre des phases '+dev.toFixed(0)+' %')}
+ }
+ r.vide.forEach(v=>{
+  if(v.etat==='defaut')a.push('Pompe à vide '+v.n+' : défaut');
+  if(v.capteurs==='defaut')a.push('Pompe à vide '+v.n+' : capteurs en défaut');
+ });
+ r.extr.forEach(x=>{if(x.etat==='defaut')a.push('Extracteur '+x.n+' : défaut')});
+ if(r.rails==='non')a.push('Rails de barrage : graissage à faire');
+ return a;
+}
+function filled(r){
+ let t=0,f=0;
+ r.groups.forEach(g=>{t++;if(g.etat)f++});
+ t++;if(r.cond.l1&&r.cond.l2&&r.cond.l3)f++;
+ r.vide.forEach(v=>{t++;if(v.etat&&v.capteurs)f++});
+ r.extr.forEach(x=>{t++;if(x.etat)f++});
+ t++;if(r.rails)f++;
+ return[f,t];
+}
+function updSum(){
+ const a=alerts(cur),[f,t]=filled(cur);
+ let cls=a.length?'bad':(f===t?'good':'idle');
+ let head=a.length?'⚠️ '+a.length+' alerte(s)':(f===t?'✅ Tout est normal':'Relevé en cours');
+ $('#summary').innerHTML='<div class="sum '+cls+'"><details><summary>'+head+' — '+f+'/'+t+' points saisis</summary>'+
+  (a.length?'<ul>'+a.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>':'')+'</details></div>';
+}
+
+/* ---------- Composants ---------- */
+const ST=[['service','En service','ok'],['arret','Arrêt','off'],['defaut','Défaut','bad']];
+const OKD=[['ok','OK','ok'],['defaut','Défaut','bad']];
+const OUI=[['oui','Oui','ok'],['non','Non','bad']];
+function seg(path,opts,val){return '<div class="seg">'+opts.map(o=>'<button type="button" class="'+o[2]+(val===o[0]?' on':'')+'" data-path="'+path+'" data-val="'+o[0]+'">'+o[1]+'</button>').join('')+'</div>'}
+function inp(path,label,unit,val){return '<label class="f"><span>'+label+'</span><input inputmode="decimal" data-in="'+path+'" value="'+esc(val)+'"><em>'+unit+'</em></label>'}
+function inpT(path,label,val){return '<label class="f t"><span>'+label+'</span><input type="text" data-in="'+path+'" value="'+esc(val)+'"></label>'}
+
+/* ---------- Vues ---------- */
+function vRel(){
+ let h='<h2 class="sec">1. Groupes motopompes 6,6 kV</h2><p class="hint">Pression normale : 3 bar (manomètre). Courant nominal : '+S.iNom+' A (relais soft starter).</p>';
+ cur.groups.forEach((g,i)=>{
+  h+='<div class="card"><h3>Groupe motopompe N°'+g.n+'</h3>'+seg('groups.'+i+'.etat',ST,g.etat)+
+   '<div class="row2">'+inp('groups.'+i+'.pression','Pression eau','bar',g.pression)+inp('groups.'+i+'.courant','Courant relais','A',g.courant)+'</div>'+
+   inpT('groups.'+i+'.note','Observation (température, vibration, échauffement, bourrage…)',g.note)+'</div>';
+ });
+ h+='<h2 class="sec">2. Condensateur '+'300 kVA</h2><p class="hint">Courant normal d\'environ '+S.cNom+' A par phase.</p><div class="card"><div class="row3">'+
+  inp('cond.l1','Phase L1','A',cur.cond.l1)+inp('cond.l2','Phase L2','A',cur.cond.l2)+inp('cond.l3','Phase L3','A',cur.cond.l3)+'</div></div>';
+ h+='<h2 class="sec">3. Pompes à vide (cage automatique)</h2>';
+ cur.vide.forEach((v,i)=>{
+  h+='<div class="card"><h3>Pompe à vide N°'+v.n+'</h3><div class="line"><span>Fonctionnement</span>'+seg('vide.'+i+'.etat',OKD,v.etat)+'</div>'+
+   '<div class="line"><span>Capteurs</span>'+seg('vide.'+i+'.capteurs',OKD,v.capteurs)+'</div></div>';
+ });
+ h+='<h2 class="sec">4. Extracteurs</h2><div class="card">';
+ cur.extr.forEach((x,i)=>{h+='<div class="line"><span>Extracteur N°'+x.n+'</span>'+seg('extr.'+i+'.etat',OKD,x.etat)+'</div>'});
+ h+='</div><h2 class="sec">5. Rails des barrages</h2><div class="card"><div class="line"><span>Bien graissés ?</span>'+seg('rails',OUI,cur.rails)+'</div></div>';
+ h+='<h2 class="sec">6. Remarques</h2><div class="card">'+inpT('remarques','Remarques / travaux à prévoir',cur.remarques)+inpT('operator','Opérateur',cur.operator)+'</div>';
+ return h;
+}
+function lab(v){return({service:'En service',arret:'Arrêt',defaut:'DÉFAUT',ok:'OK',oui:'Oui',non:'NON'})[v]||'—'}
+function cl(v){return(v==='defaut'||v==='non')?' class="bad"':''}
+function reportBody(r){
+ const al=alerts(r);
+ let h='<div class="rpt"><h2>'+esc(S.site)+'</h2><h3>Relevé journalier du '+fmtD(r.date)+'</h3><p>Opérateur : '+esc(r.operator||S.operator||'—')+'</p>';
+ h+='<h4>1. Groupes motopompes 6,6 kV</h4><table><tr><th>Groupe</th><th>État</th><th>Pression (bar)</th><th>Courant (A)</th><th>Observation</th></tr>';
+ r.groups.forEach(g=>{h+='<tr><td>N°'+g.n+'</td><td'+cl(g.etat)+'>'+lab(g.etat)+'</td><td>'+esc(g.pression)+'</td><td>'+esc(g.courant)+'</td><td>'+esc(g.note)+'</td></tr>'});
+ h+='</table><h4>2. Condensateur 300 kVA (A)</h4><table><tr><th>L1</th><th>L2</th><th>L3</th></tr><tr><td>'+esc(r.cond.l1)+'</td><td>'+esc(r.cond.l2)+'</td><td>'+esc(r.cond.l3)+'</td></tr></table>';
+ h+='<h4>3. Pompes à vide</h4><table><tr><th>Pompe</th><th>Fonctionnement</th><th>Capteurs</th></tr>';
+ r.vide.forEach(v=>{h+='<tr><td>N°'+v.n+'</td><td'+cl(v.etat)+'>'+lab(v.etat)+'</td><td'+cl(v.capteurs)+'>'+lab(v.capteurs)+'</td></tr>'});
+ h+='</table><h4>4. Extracteurs</h4><table><tr><th>Extracteur</th><th>État</th></tr>';
+ r.extr.forEach(x=>{h+='<tr><td>N°'+x.n+'</td><td'+cl(x.etat)+'>'+lab(x.etat)+'</td></tr>'});
+ h+='</table><h4>5. Rails des barrages graissés</h4><p'+cl(r.rails)+'>'+lab(r.rails)+'</p>';
+ h+='<h4>Alertes</h4>'+(al.length?'<ul>'+al.map(x=>'<li class="bad">'+esc(x)+'</li>').join('')+'</ul>':'<p>Aucune alerte.</p>');
+ h+='<h4>Remarques</h4><p>'+esc(r.remarques||'—')+'</p></div>';
+ return h;
+}
+function waText(r){
+ const al=alerts(r);
+ let t='*'+S.site+'*\nRelevé du '+fmtD(r.date)+'\nOpérateur : '+(r.operator||S.operator||'—')+'\n\n*Groupes motopompes*\n';
+ r.groups.forEach(g=>{t+='G'+g.n+' : '+lab(g.etat)+(g.pression?' | '+g.pression+' bar':'')+(g.courant?' | '+g.courant+' A':'')+(g.note?' | '+g.note:'')+'\n'});
+ t+='\n*Condensateur 300 kVA*\nL1 '+(r.cond.l1||'—')+' A | L2 '+(r.cond.l2||'—')+' A | L3 '+(r.cond.l3||'—')+' A\n';
+ t+='\n*Pompes à vide*\n';
+ r.vide.forEach(v=>{t+='PV'+v.n+' : '+lab(v.etat)+' | capteurs '+lab(v.capteurs)+'\n'});
+ t+='\n*Extracteurs* : '+r.extr.map(x=>x.n+'='+lab(x.etat)).join(', ')+'\n';
+ t+='\n*Rails graissés* : '+lab(r.rails)+'\n';
+ t+='\n*Alertes* : '+(al.length?'\n- '+al.join('\n- '):'aucune')+'\n';
+ if(r.remarques)t+='\n*Remarques* : '+r.remarques+'\n';
+ return t;
+}
+function vRap(){
+ return '<div class="card"><button class="btn" data-act="print">🖨 Imprimer / Enregistrer en PDF</button>'+
+  '<button class="btn g" data-act="wa">💬 Envoyer sur WhatsApp (texte)</button>'+
+  '<button class="btn s" data-act="doc">📘 Partager en Word (.doc)</button>'+
+  '<button class="btn s" data-act="xls">📗 Partager en Excel (.xls)</button></div>'+
+  '<p class="hint">Pour le PDF : touchez « Imprimer », choisissez « Enregistrer au format PDF », puis partagez le fichier par WhatsApp.</p>'+reportBody(cur);
+}
+function vHis(){
+ const ks=Object.keys(R).sort().reverse();
+ let h='<div class="card"><button class="btn s" data-act="allxls">📗 Exporter tout l\'historique (Excel)</button></div>';
+ if(!ks.length)return h+'<p class="hint">Aucun relevé enregistré pour le moment.</p>';
+ ks.forEach(k=>{const n=alerts(R[k]).length;
+  h+='<div class="card hist"><div><b>'+fmtD(k)+'</b><br><span class="badge'+(n?' bad':'')+'">'+(n?n+' alerte(s)':'RAS')+'</span></div><div><button data-act="open" data-d="'+k+'">Ouvrir</button> <button class="r" data-act="del" data-d="'+k+'">Suppr.</button></div></div>'});
+ return h;
+}
+function sIn(k,label,unit,t){return '<label class="f'+(t?' t':'')+'"><span>'+label+'</span><input '+(t?'type="text"':'inputmode="decimal"')+' data-set="'+k+'" value="'+esc(S[k])+'"><em>'+(unit||'')+'</em></label>'}
+function vSet(){
+ return '<div class="card"><h3>Station</h3>'+sIn('site','Nom de la station','',1)+sIn('operator','Votre nom (par défaut)','',1)+'</div>'+
+ '<div class="card"><h3>Seuils d\'alerte</h3>'+
+ '<div class="row2">'+sIn('pMin','Pression mini','bar')+sIn('pMax','Pression maxi','bar')+'</div>'+
+ '<div class="row2">'+sIn('iNom','Courant nominal moteur','A')+sIn('iTol','Tolérance courant','%')+'</div>'+
+ '<div class="row2">'+sIn('cNom','Courant nominal condensateur','A')+sIn('cTol','Tolérance condensateur','%')+'</div>'+
+ sIn('cDes','Déséquilibre phases maxi','%')+'</div>'+
+ '<div class="card"><h3>Sauvegarde</h3><button class="btn s" data-act="backup">💾 Sauvegarder mes données</button>'+
+ '<label class="btn s" style="text-align:center">📥 Restaurer une sauvegarde<input type="file" accept=".json" id="restore" hidden></label></div>';
+}
+function render(){
+ const y=window.scrollY;
+ $('#date').value=date;
+ document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab));
+ $('#app').innerHTML=({rel:vRel,rap:vRap,his:vHis,set:vSet})[tab]();
+ $('#summary').style.display=(tab==='rel'||tab==='rap')?'block':'none';
+ updSum();window.scrollTo(0,y);
+}
+
+/* ---------- Export ---------- */
+function dl(name,mime,content){
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([content],{type:mime}));a.download=name;
+ document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1500);
+}
+async function shareFile(name,mime,content){
+ const f=new File([content],name,{type:mime});
+ if(navigator.canShare&&navigator.canShare({files:[f]})){
+  try{await navigator.share({files:[f],title:name});return}catch(e){if(e.name==='AbortError')return}
+ }
+ dl(name,mime,content);
+}
+function wrapDoc(body,ns){return '<html '+ns+'><head><meta charset="utf-8"><style>table{border-collapse:collapse}th,td{border:1px solid #888;padding:3px 5px}th{background:#dde6f0}.bad{color:#b91c1c;font-weight:bold}</style></head><body>'+body+'</body></html>'}
+function allXls(){
+ const ks=Object.keys(R).sort();
+ let h='<table><tr><th>Date</th><th>Alertes</th>';
+ for(let i=1;i<=8;i++)h+='<th>G'+i+' état</th><th>G'+i+' bar</th><th>G'+i+' A</th>';
+ h+='<th>Cond L1</th><th>Cond L2</th><th>Cond L3</th><th>Rails</th></tr>';
+ ks.forEach(k=>{const r=R[k];h+='<tr><td>'+fmtD(k)+'</td><td>'+alerts(r).length+'</td>';
+  r.groups.forEach(g=>{h+='<td>'+lab(g.etat)+'</td><td>'+esc(g.pression)+'</td><td>'+esc(g.courant)+'</td>'});
+  h+='<td>'+esc(r.cond.l1)+'</td><td>'+esc(r.cond.l2)+'</td><td>'+esc(r.cond.l3)+'</td><td>'+lab(r.rails)+'</td></tr>'});
+ return wrapDoc(h+'</table>','xmlns:x="urn:schemas-microsoft-com:office:excel"');
+}
+
+/* ---------- Événements ---------- */
+document.addEventListener('click',e=>{
+ const b=e.target.closest('[data-path]');
+ if(b){let v=b.dataset.val;if(getP(b.dataset.path)===v)v='';
+  setP(b.dataset.path,v);persist();
+  b.parentElement.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x.dataset.val===v));
+  updSum();return}
+ const t=e.target.closest('[data-tab]');
+ if(t){tab=t.dataset.tab;render();window.scrollTo(0,0);return}
+ const a=e.target.closest('[data-act]');
+ if(!a)return;
+ const k=a.dataset.act,fn='Releve_'+cur.date;
+ if(k==='print'){$('#printArea').innerHTML=reportBody(cur);window.print()}
+ else if(k==='wa'){window.open('https://wa.me/?text='+encodeURIComponent(waText(cur)),'_blank')}
+ else if(k==='doc'){shareFile(fn+'.doc','application/msword',wrapDoc(reportBody(cur),'xmlns:w="urn:schemas-microsoft-com:office:word"'))}
+ else if(k==='xls'){shareFile(fn+'.xls','application/vnd.ms-excel',wrapDoc(reportBody(cur),'xmlns:x="urn:schemas-microsoft-com:office:excel"'))}
+ else if(k==='allxls'){shareFile('Historique_releves.xls','application/vnd.ms-excel',allXls())}
+ else if(k==='open'){date=a.dataset.d;cur=R[date];tab='rel';render();window.scrollTo(0,0)}
+ else if(k==='del'){if(confirm('Supprimer le relevé du '+fmtD(a.dataset.d)+' ?')){delete R[a.dataset.d];sv('mp_rep',R);if(cur.date===a.dataset.d)cur=blank(date);render()}}
+ else if(k==='backup'){dl('sauvegarde_releves_'+today()+'.json','application/json',JSON.stringify({S,R}))}
+});
+document.addEventListener('input',e=>{
+ const i=e.target;
+ if(i.dataset.in){setP(i.dataset.in,i.value);persist();updSum()}
+ else if(i.dataset.set){const k=i.dataset.set;S[k]=(typeof DEF[k]==='number')?(isNaN(num(i.value))?DEF[k]:num(i.value)):i.value;sv('mp_set',S)}
+});
+document.addEventListener('change',e=>{
+ if(e.target.id==='date'){date=e.target.value||today();cur=R[date]||blank(date);render()}
+ if(e.target.id==='restore'){
+  const f=e.target.files[0];if(!f)return;
+  const rd=new FileReader();
+  rd.onload=()=>{try{const d=JSON.parse(rd.result);if(d.R){R=Object.assign(R,d.R);sv('mp_rep',R)}if(d.S){S=Object.assign({},DEF,d.S);sv('mp_set',S)}cur=R[date]||blank(date);alert('Sauvegarde restaurée.');render()}catch(x){alert('Fichier invalide.')}};
+  rd.readAsText(f);
+ }
+});
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+render();
+</script>
+</body>
+</html>
